@@ -1,21 +1,59 @@
-import type { Canvas } from 'canvaskit-wasm'
-
+import type { Canvas } from '@open-pencil/canvaskit'
 import type { SceneGraph } from '@open-pencil/scene-graph'
-import { computeDescendantVisualBounds } from '@open-pencil/scene-graph/geometry'
+import { getAxisAlignedWorldBounds } from '@open-pencil/scene-graph/coordinate'
 
 import { needsImagePreviews } from '#core/canvas/images/previews'
-import type { RenderOverlays, SkiaRenderer } from '#core/canvas/renderer'
+import { paintPageBackground } from '#core/canvas/page/background'
+import type { RenderOverlays, SkiaRenderer } from '#core/canvas/renderer/skia'
+import { warmUpEffectPrograms } from '#core/canvas/warm-up'
 import { playIslandRoots } from '#core/editor/play/islands'
 import type { EditorState } from '#core/editor/types'
 import { resolveEditorProfile } from '#core/editor/views/profile'
+import { stagedSlide } from '#core/editor/views/stage'
+import type { EditorProfile } from '#core/editor/views/types'
+import { worldRectToScreen } from '#core/geometry'
+import { drawPresentation } from '#core/present/draw'
 import { emitNavigationTrace } from '#core/profiler'
 
+import { documentSurfaceFor, presentDocumentSurface } from './document-surface'
 import { drawChromePass, drawLabelPass, drawOverlayPass } from './overlay-pass'
-import { renderSceneBacking, updateSceneBackingPreviewState } from './retained-backing'
+import { recordPicture } from './picture'
 import { hasTransientPreviews, renderPageWithPreviews } from './transient-previews'
+import { computeContentBounds } from './visual-bounds'
+
+/**
+ * Runs `fn` as an export or thumbnail sees the document: saved glyphs included, whatever is being
+ * edited. Its bounds and its drawing both take the text as it is saved, so neither crops the other;
+ * the edited text's picture is of its live layout, so it is dropped on the way in and out.
+ */
+export function withoutTextEdit<T>(
+  r: Pick<SkiaRenderer, 'editingTextId' | 'invalidateNodePicture'>,
+  fn: () => T
+): T {
+  const editing = r.editingTextId
+  if (!editing) return fn()
+  r.editingTextId = null
+  r.invalidateNodePicture(editing)
+  try {
+    return fn()
+  } finally {
+    r.editingTextId = editing
+    r.invalidateNodePicture(editing)
+  }
+}
 
 export function renderSceneToCanvas(
-  r: Pick<SkiaRenderer, 'worldViewport' | 'viewportImageRendering' | 'renderNode' | 'nodePaths'>,
+  r: Pick<
+    SkiaRenderer,
+    | 'worldViewport'
+    | 'viewportImageRendering'
+    | 'renderNode'
+    | 'nodePaths'
+    | 'editingTextId'
+    | 'invalidateNodePicture'
+    | 'documentColorSpace'
+    | 'useDocumentColorSpace'
+  >,
   canvas: Canvas,
   graph: SceneGraph,
   pageId: string
@@ -23,20 +61,55 @@ export function renderSceneToCanvas(
   r.nodePaths.releaseUncached()
   const prevViewport = r.worldViewport
   const previewMode = r.viewportImageRendering
+  const colorSpace = r.documentColorSpace
+  r.useDocumentColorSpace(graph.documentColorSpace)
   r.viewportImageRendering = false
   r.worldViewport = { x: -1e9, y: -1e9, w: 2e9, h: 2e9 }
   try {
-    const pageNode = graph.getNode(pageId)
-    if (pageNode) {
-      for (const childId of pageNode.childIds) r.renderNode(canvas, graph, childId, {})
-    }
+    withoutTextEdit(r, () => {
+      const pageNode = graph.getNode(pageId)
+      if (pageNode) {
+        for (const childId of pageNode.childIds) r.renderNode(canvas, graph, childId, {})
+      }
+    })
   } finally {
     r.worldViewport = prevViewport
     r.viewportImageRendering = previewMode
+    r.useDocumentColorSpace(colorSpace)
   }
 }
 
 export type RenderLayer = 'full' | 'scene' | 'overlays'
+
+/** Whether the pixel grid shows: on an edited canvas whose profile has one, unless turned off. */
+function showsPixelGrid(profile: EditorProfile, state: EditorState): boolean {
+  return profile.editChrome && profile.pixelGrid && state.showPixelGrid !== false
+}
+
+/**
+ * Lets go of decoded images and recorded pictures when the canvas starts drawing another document,
+ * or another page of one shown with image previews.
+ */
+function syncImageMemory(r: SkiaRenderer, state: EditorState, graph: SceneGraph): void {
+  const previewMode = r.images.previews.enabled && needsImagePreviews(graph)
+  if (
+    r.images.memoryGraph !== graph ||
+    r.viewportImageRendering !== previewMode ||
+    (previewMode && r.images.memoryPage !== state.currentPageId)
+  ) {
+    r.invalidateAllPictures()
+    r.images.cache.clear()
+    // Previews of another document hold its encoded images, which a document without
+    // previews would otherwise keep alive.
+    if (r.images.memoryGraph !== graph) {
+      r.images.previews.release()
+      r.images.fillUsers.clear()
+    }
+    r.images.memoryGraph = graph
+    r.images.memoryPage = state.currentPageId
+  }
+  r.viewportImageRendering = previewMode
+}
 
 export function renderFromEditorState(
   r: SkiaRenderer,
@@ -50,24 +123,15 @@ export function renderFromEditorState(
   layer: RenderLayer = 'full',
   interactive = false
 ): void {
-  const previewMode = r.imagePreviews.enabled && needsImagePreviews(graph)
-  if (
-    r.imageMemoryGraph !== graph ||
-    r.viewportImageRendering !== previewMode ||
-    (previewMode && r.imageMemoryPage !== state.currentPageId)
-  ) {
-    r.invalidateAllPictures()
-    r.imageCache.clear()
-    // Previews of another document hold its encoded images, which a document without
-    // previews would otherwise keep alive.
-    if (r.imageMemoryGraph !== graph) {
-      r.imagePreviews.release()
-      r.imageFillUsers.clear()
-    }
-    r.imageMemoryGraph = graph
-    r.imageMemoryPage = state.currentPageId
+  const presentation = resolveEditorProfile(state).presentation
+  if (presentation) {
+    Object.assign(r, { dpr, viewportWidth, viewportHeight })
+    drawPresentation(r, graph, presentation())
+    return
   }
-  r.viewportImageRendering = previewMode
+  r.useDocumentColorSpace(graph.documentColorSpace)
+  r.recordPicturesIn(graph.documentColorSpace)
+  syncImageMemory(r, state, graph)
   r.dpr = dpr
   r.panX = state.panX
   r.panY = state.panY
@@ -79,10 +143,14 @@ export function renderFromEditorState(
   r.setRulerTheme(state.rulerTheme ?? null)
   r.setSelectionTheme(state.selectionTheme)
   r.pageId = state.currentPageId
+  stageSlide(r, state, graph)
   r.navigationPhase = state.navigation.phase
   r.navigationGeneration = state.navigation.generation
-  const { editChrome, live, edits } = resolveEditorProfile(state)
-  r.editHandles = edits
+  const profile = resolveEditorProfile(state)
+  const { editChrome, live, edits } = profile
+  r.pageDotGrid = profile.dotGrid
+  r.sectionTitles = profile.sectionTitles
+  r.editHandles = edits && profile.layerEdits === 'all'
   render(
     r,
     graph,
@@ -90,12 +158,15 @@ export function renderFromEditorState(
     {
       playing: !editChrome,
       playIslands: live ? new Set(playIslandRoots(graph, state.currentPageId)) : undefined,
+      // The Animate tab's Play moves the slide's layers through its build.
+      layerMotion: state.buildPreview?.layers,
       hoveredNodeId: editChrome ? state.hoveredNodeId : null,
-      showPixelGrid: editChrome && state.showPixelGrid !== false,
+      showPixelGrid: showsPixelGrid(profile, state),
+      showSizeLabels: state.showSizeLabels,
       gradientEdit: state.gradientEdit,
+      blurRampEdit: state.blurRampEdit,
       transforming: state.transforming,
       measurementMode: state.measurementMode,
-      enteredContainerId: state.enteredContainerId,
       editingTextId: state.editingTextId,
       renamingLabelId: state.renamingLabelId,
       textEditor: textEditor as RenderOverlays['textEditor'],
@@ -117,6 +188,7 @@ export function renderFromEditorState(
       presenceCursors: state.presenceCursors,
       designIssues: state.designIssues,
       codeFocusNodeId: state.codeFocusNodeId,
+      scaleTool: state.activeTool === 'SCALE',
       autoLayoutHover: state.autoLayoutHover,
       shapeHandleHover: state.shapeHandleHover,
       connectorTarget: state.connectorTarget
@@ -126,11 +198,16 @@ export function renderFromEditorState(
     layer,
     interactive
   )
+  warmUpEffectPrograms(r, graph, layer, state.sceneVersion, interactive)
 }
 
 function sceneContentDependsOnOverlay(overlays: RenderOverlays): boolean {
   return (
-    overlays.rotationPreview != null || overlays.nodeEditState != null || overlays.playing === true
+    overlays.rotationPreview != null ||
+    overlays.nodeEditState != null ||
+    overlays.playing === true ||
+    // A build playing on the canvas moves its layers every frame.
+    overlays.layerMotion != null
   )
 }
 
@@ -144,12 +221,12 @@ function scenePictureMissReason(
   if (hasPositionPreview) return 'position-preview'
   if (hasTransientPreviews(r, graph)) return 'transient-preview'
   if (sceneContentDependsOnOverlay(overlays)) return 'volatile-overlay'
-  if (!r.scenePicture) return 'missing-picture'
-  if (graph.positionPreviewVersion !== r.scenePicturePositionPreviewVersion)
+  if (!r.wholeScene.picture) return 'missing-picture'
+  if (graph.positionPreviewVersion !== r.wholeScene.positionPreviewVersion)
     return 'position-preview-version'
-  if (sceneVersion !== r.scenePictureVersion) return 'scene-version'
-  if (r.fontGeneration !== r.scenePictureFontGeneration) return 'font-generation'
-  if (r.pageId !== r.scenePicturePageId) return 'page'
+  if (sceneVersion !== r.wholeScene.version) return 'scene-version'
+  if (r.fontGeneration !== r.wholeScene.fontGeneration) return 'font-generation'
+  if (r.pageId !== r.wholeScene.pageId) return 'page'
   return 'unknown'
 }
 
@@ -161,11 +238,11 @@ function canUseScenePicture(
 ): boolean {
   return (
     !requiresUncachedSceneRender &&
-    !!r.scenePicture &&
-    graph.positionPreviewVersion === r.scenePicturePositionPreviewVersion &&
-    sceneVersion === r.scenePictureVersion &&
-    r.fontGeneration === r.scenePictureFontGeneration &&
-    r.pageId === r.scenePicturePageId
+    !!r.wholeScene.picture &&
+    graph.positionPreviewVersion === r.wholeScene.positionPreviewVersion &&
+    sceneVersion === r.wholeScene.version &&
+    r.fontGeneration === r.wholeScene.fontGeneration &&
+    r.pageId === r.wholeScene.pageId
   )
 }
 
@@ -178,11 +255,11 @@ function getSceneRenderPolicy(
   interactive: boolean
 ) {
   const hasPositionPreview =
-    graph.positionPreviewVersion !== r.scenePicturePositionPreviewVersion &&
-    sceneVersion === r.scenePictureVersion
+    graph.positionPreviewVersion !== r.wholeScene.positionPreviewVersion &&
+    sceneVersion === r.wholeScene.version
   // Image previews arrive over time; the uncached path redraws everything to show each one, the
   // tiled path redraws only the nodes that drew the image (flushDecodedPreviews).
-  const tilesHoldPreviews = r.tiledSceneEnabled && layer === 'scene'
+  const tilesHoldPreviews = layer === 'scene'
   const requiresUncachedSceneRender =
     (r.viewportImageRendering && !tilesHoldPreviews) ||
     interactive ||
@@ -217,6 +294,7 @@ function drawAboveScene(
 ): void {
   canvas.save()
   canvas.scale(r.dpr, r.dpr)
+  clipToStage(r, canvas, graph)
   r.labelCache.update(graph, r.pageId, sceneVersion, graph.positionPreviewVersion)
   r.statusLabels = []
   if (!overlays.playing) drawLabelPass(r, canvas, graph, selectedIds, overlays)
@@ -224,7 +302,7 @@ function drawAboveScene(
 
   canvas.save()
   canvas.scale(r.dpr, r.dpr)
-  if (!overlays.playing) drawOverlayPass(r, canvas, graph, selectedIds, overlays)
+  if (!overlays.playing) drawOverlayPass(r, canvas, graph, selectedIds, overlays, sceneVersion)
   drawChromePass(r, canvas, graph, selectedIds, overlays)
   canvas.restore()
 }
@@ -238,6 +316,10 @@ export function render(
   layer: RenderLayer = 'full',
   interactive = false
 ): void {
+  // Every entry point draws in the profile of the graph it is given.
+  r.useDocumentColorSpace(graph.documentColorSpace)
+  r.recordPicturesIn(graph.documentColorSpace)
+  r.editingTextId = overlays.editingTextId ?? null
   emitNavigationTrace('render:start', {
     layer,
     sceneVersion,
@@ -258,10 +340,13 @@ export function render(
   graph.clearAbsPosCache()
 
   const canvas = r.surface.getCanvas()
+  // The scene draws in the document's color space, on the screen or on a surface shown on it.
+  const documentSurface = layer === 'overlays' ? null : documentSurfaceFor(r)
+  const sceneCanvas = documentSurface?.getCanvas() ?? canvas
   if (layer === 'overlays') {
     canvas.clear(r.ck.Color4f(0, 0, 0, 0))
   } else {
-    canvas.clear(r.ck.Color4f(r.pageColor.r, r.pageColor.g, r.pageColor.b, 1))
+    paintPageBackground(r, sceneCanvas, { x: r.panX * r.dpr, y: r.panY * r.dpr }, r.zoom * r.dpr)
   }
 
   r.worldViewport = {
@@ -270,8 +355,7 @@ export function render(
     w: r.viewportWidth / r.zoom,
     h: r.viewportHeight / r.zoom
   }
-  r.imageDetailScale = r.zoom * r.dpr
-  updateSceneBackingPreviewState(r, layer)
+  r.images.detailScale = r.zoom * r.dpr
 
   const { requiresUncachedSceneRender, canUsePicture, cacheMissReason } = getSceneRenderPolicy(
     r,
@@ -283,38 +367,35 @@ export function render(
   )
 
   if (layer !== 'overlays') {
+    // Drawn directly, the whole scene is on screen this frame.
     if (requiresUncachedSceneRender) {
-      r.sceneBackingNeedsCrispRender = false
       r.tiledScenePending = false
+      r.tiledSceneCovered = true
     }
-    canvas.save()
-    canvas.scale(r.dpr, r.dpr)
+    sceneCanvas.save()
+    sceneCanvas.scale(r.dpr, r.dpr)
+    clipToStage(r, sceneCanvas, graph)
 
     p.beginPhase('render:scene')
-    let renderedScene = false
-    if (layer === 'scene' && !requiresUncachedSceneRender && r.tiledSceneEnabled) {
-      // Tiles stand in for the retained backing, idle or moving.
-      const tiled = r.tiledScene.renderFrame(r, canvas, graph, sceneVersion, r.navigationGeneration)
+    if (layer === 'scene' && !requiresUncachedSceneRender) {
+      // The scene layer is tiles, idle or moving; the whole-scene picture serves one canvas.
+      const tiled = r.tiledScene.renderFrame(
+        r,
+        sceneCanvas,
+        graph,
+        sceneVersion,
+        r.navigationGeneration
+      )
       r.tiledScenePending = tiled.pending
       r.tiledSceneBackgroundPending = tiled.backgroundPending
       r.tiledSceneCovered = tiled.covered
-      r.sceneBackingNeedsCrispRender = false
-      renderedScene = true
       p.setScenePictureMode('hit', tiled.covered ? 'tiled' : 'tiled-fallback')
-    }
-    if (!renderedScene && layer === 'scene' && !requiresUncachedSceneRender) {
-      const presentation = renderSceneBacking(r, canvas, graph, sceneVersion)
-      if (presentation) {
-        renderedScene = true
-        p.setScenePictureMode('hit', presentation)
-      }
-    }
-    if (!renderedScene) {
-      canvas.translate(r.panX, r.panY)
-      canvas.scale(r.zoom, r.zoom)
+    } else {
+      sceneCanvas.translate(r.panX, r.panY)
+      sceneCanvas.scale(r.zoom, r.zoom)
       renderSceneContent(
         r,
-        canvas,
+        sceneCanvas,
         graph,
         overlays,
         sceneVersion,
@@ -325,7 +406,8 @@ export function render(
     }
     p.endPhase('render:scene')
 
-    canvas.restore()
+    sceneCanvas.restore()
+    if (documentSurface) presentDocumentSurface(canvas, documentSurface)
   }
 
   if (layer !== 'scene') drawAboveScene(r, canvas, graph, selectedIds, overlays, sceneVersion)
@@ -335,7 +417,7 @@ export function render(
   p.setFlushTime(flushDuration)
   p.endPhase('render:flush')
 
-  p.setNodeCounts(r._nodeCount, r._culledCount)
+  p.setNodeCounts(r.drawCounts.nodes, r.drawCounts.culled)
   p.endFrame()
   emitNavigationTrace('render:end', {
     layer,
@@ -344,10 +426,22 @@ export function render(
     panY: r.panY,
     zoom: r.zoom,
     flushMs: flushDuration,
-    nodes: r._nodeCount,
-    culledNodes: r._culledCount,
-    backingCrisp: !r.sceneBackingNeedsCrispRender
+    nodes: r.drawCounts.nodes,
+    culledNodes: r.drawCounts.culled
   })
+}
+
+/** Takes the slide on the stage for the frame about to be drawn. */
+function stageSlide(r: SkiaRenderer, state: EditorState, graph: SceneGraph): void {
+  r.stagedSlideId = stagedSlide(graph, state)?.id ?? null
+}
+
+/** Leaves only the slide on the stage, if there is one, to what is drawn next. */
+function clipToStage(r: SkiaRenderer, canvas: Canvas, graph: SceneGraph): void {
+  const slide = r.stagedSlideId ? graph.getNode(r.stagedSlideId) : undefined
+  if (!slide) return
+  const { x, y, width, height } = worldRectToScreen(r, getAxisAlignedWorldBounds(slide, graph))
+  canvas.clipRect(r.ck.XYWHRect(x, y, width, height), r.ck.ClipOp.Intersect, true)
 }
 
 function renderSceneContent(
@@ -364,23 +458,23 @@ function renderSceneContent(
   if (canUsePicture) {
     p.setScenePictureMode('hit')
     p.beginPhase('render:drawPicture')
-    if (r.scenePicture) {
-      const picture = r.scenePicture
+    if (r.wholeScene.picture) {
+      const picture = r.wholeScene.picture
       const { duration } = measure(() => canvas.drawPicture(picture))
       p.setScenePictureDrawTime(duration)
     }
     p.endPhase('render:drawPicture')
   } else if (requiresUncachedSceneRender) {
     p.setScenePictureMode('volatile', cacheMissReason)
-    r._nodeCount = 0
-    r._culledCount = 0
+    r.drawCounts.nodes = 0
+    r.drawCounts.culled = 0
     p.beginPhase('render:volatile')
     renderPageChildren(r, canvas, graph, overlays)
     p.endPhase('render:volatile')
   } else {
     p.setScenePictureMode('record', cacheMissReason)
-    r._nodeCount = 0
-    r._culledCount = 0
+    r.drawCounts.nodes = 0
+    r.drawCounts.culled = 0
     p.beginPhase('render:recordPicture')
     const { duration } = measure(() => recordScenePicture(r, canvas, graph, sceneVersion))
     p.setScenePictureRecordTime(duration)
@@ -408,20 +502,13 @@ function recordScenePicture(
   graph: SceneGraph,
   sceneVersion: number
 ): void {
-  r.scenePicture?.delete()
-  r.scenePicture = null
+  r.wholeScene.picture?.delete()
+  r.wholeScene.picture = null
   const prevViewport = r.worldViewport
   r.worldViewport = { x: -1e6, y: -1e6, w: 2e6, h: 2e6 }
-  const recorder = new r.ck.PictureRecorder()
   try {
     const pageNode = graph.getNode(r.pageId ?? graph.rootId)
-    const sceneContentBounds = pageNode
-      ? computeDescendantVisualBounds(
-          pageNode.childIds,
-          (id) => graph.getNode(id),
-          (id) => graph.getAbsolutePosition(id)
-        )
-      : null
+    const sceneContentBounds = pageNode ? computeContentBounds(graph, pageNode.childIds) : null
     const sceneBounds = sceneContentBounds
       ? {
           x: sceneContentBounds.minX,
@@ -437,20 +524,17 @@ function recordScenePicture(
       sceneBounds.x + sceneBounds.width + padding,
       sceneBounds.y + sceneBounds.height + padding
     )
-    const recCanvas = recorder.beginRecording(bounds)
-    if (pageNode) {
-      for (const childId of pageNode.childIds) {
+    r.wholeScene.picture = recordPicture(r, bounds, (recCanvas) => {
+      for (const childId of pageNode?.childIds ?? []) {
         r.renderNode(recCanvas, graph, childId, {})
       }
-    }
-    r.scenePicture = recorder.finishRecordingAsPicture()
-    r.scenePictureVersion = sceneVersion
-    r.scenePictureFontGeneration = r.fontGeneration
-    r.scenePicturePositionPreviewVersion = graph.positionPreviewVersion
-    r.scenePicturePageId = r.pageId
-    canvas.drawPicture(r.scenePicture)
+    })
+    r.wholeScene.version = sceneVersion
+    r.wholeScene.fontGeneration = r.fontGeneration
+    r.wholeScene.positionPreviewVersion = graph.positionPreviewVersion
+    r.wholeScene.pageId = r.pageId
+    canvas.drawPicture(r.wholeScene.picture)
   } finally {
-    recorder.delete()
     r.worldViewport = prevViewport
   }
 }

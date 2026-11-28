@@ -8,9 +8,10 @@
  * no shared references between source and copy.
  */
 
-import { geometryCommandCoordCount } from './geometry'
+import { readGeometryBlob } from './geometry'
 import { cloneInstanceOverrideState } from './instances/overrides'
 import { createDefaultSourceMetadata } from './node-defaults'
+import type { Color } from './primitives'
 import type {
   ArcData,
   ComponentPropertyDefinition,
@@ -23,9 +24,10 @@ import type {
   LayoutGrid,
   SceneNode,
   Stroke,
-  StyleRun
+  StyleRun,
+  VectorNetwork,
+  VectorRegion
 } from './types'
-import { cloneVectorNetwork } from './vector-network'
 
 // --- Individual copy functions ---
 
@@ -35,6 +37,7 @@ export function copyFill<T extends Fill>(f: T): T {
   if (f.gradientStops) copy.gradientStops = f.gradientStops.map(copyGradientStop)
   if (f.gradientTransform) copy.gradientTransform = { ...f.gradientTransform }
   if (f.imageTransform) copy.imageTransform = { ...f.imageTransform }
+  if (f.filters) copy.filters = { ...f.filters }
   if (f.patternSpacing) copy.patternSpacing = { ...f.patternSpacing }
   if (f.noiseSize) copy.noiseSize = { ...f.noiseSize }
   return copy
@@ -49,11 +52,18 @@ export function copyStroke(s: Stroke): Stroke {
 }
 
 export function copyEffect(e: Effect): Effect {
-  return {
-    ...e,
-    color: { ...e.color },
-    offset: { ...e.offset }
+  const copy: Effect = { ...e, color: { ...e.color }, offset: { ...e.offset } }
+  if (e.glass) copy.glass = { ...e.glass }
+  if (e.noise) copy.noise = structuredClone(e.noise)
+  if (e.texture) copy.texture = structuredClone(e.texture)
+  if (e.progressive) {
+    copy.progressive = {
+      startRadius: e.progressive.startRadius,
+      startOffset: { ...e.progressive.startOffset },
+      endOffset: { ...e.progressive.endOffset }
+    }
   }
+  return copy
 }
 
 export function copyStyleRun(r: StyleRun): StyleRun {
@@ -106,6 +116,26 @@ export function copyEffects(effects: Effect[]): Effect[] {
   return effects.map(copyEffect)
 }
 
+/**
+ * Copies of `effects` with every color they hold passed through `map`: each effect's own and a
+ * duotone noise's second color. `map` is told where each sits, `0` or `0.noise` for the first.
+ */
+export function mapEffectColors(
+  effects: Effect[],
+  map: (color: Color, slot: string) => Color
+): Effect[] {
+  return copyEffects(effects).map((effect, index) => {
+    const next = { ...effect, color: map(effect.color, `${index}`) }
+    if (effect.noise?.secondaryColor) {
+      next.noise = {
+        ...effect.noise,
+        secondaryColor: map(effect.noise.secondaryColor, `${index}.noise`)
+      }
+    }
+    return next
+  })
+}
+
 export function copyLayoutGrids(grids: LayoutGrid[]): LayoutGrid[] {
   return grids.map((grid) => ({ ...grid, color: grid.color ? { ...grid.color } : undefined }))
 }
@@ -114,17 +144,32 @@ export function copyStyleRuns(runs: StyleRun[]): StyleRun[] {
   return runs.map(copyStyleRun)
 }
 
-/** Keep path-level fills across copy/scale/transform (resize snapshots). */
-function withPathPaintMeta(path: GeometryPath, commandsBlob: Uint8Array): GeometryPath {
+/** A region, with new loops when given, keeping its own paints and fill style. */
+export function copyVectorRegion(
+  region: VectorRegion,
+  loops = region.loops.map((loop) => [...loop])
+): VectorRegion {
+  const copy: VectorRegion = { windingRule: region.windingRule, loops }
+  if (region.fills) copy.fills = copyFills(region.fills)
+  if (region.fillStyleId) copy.fillStyleId = region.fillStyleId
+  return copy
+}
+
+/** Deep-copy a VectorNetwork, stripping any Vue Proxy wrappers. */
+export function cloneVectorNetwork(vn: VectorNetwork): VectorNetwork {
   return {
-    windingRule: path.windingRule,
-    commandsBlob,
-    ...(path.fills ? { fills: copyFills(path.fills) } : {})
+    vertices: vn.vertices.map((v) => ({ ...v })),
+    segments: vn.segments.map((s) => ({
+      ...s,
+      tangentStart: { ...s.tangentStart },
+      tangentEnd: { ...s.tangentEnd }
+    })),
+    regions: vn.regions.map((r) => copyVectorRegion(r))
   }
 }
 
 export function copyGeometryPaths(paths: GeometryPath[]): GeometryPath[] {
-  return paths.map((p) => withPathPaintMeta(p, p.commandsBlob.slice()))
+  return paths.map((p) => ({ windingRule: p.windingRule, commandsBlob: p.commandsBlob.slice() }))
 }
 
 /**
@@ -143,21 +188,15 @@ export function transformGeometryBlob(
   ty = 0
 ): Uint8Array {
   const out = blob.slice()
-  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength)
-  let offset = 0
-  while (offset < out.length) {
-    const command = out[offset++]
-    const coords = geometryCommandCoordCount(command)
-    if (coords == null) break
-    for (let i = 0; i < coords; i++) {
-      if (offset + 8 > out.length) break
-      const x = dv.getFloat32(offset, true)
-      const y = dv.getFloat32(offset + 4, true)
-      dv.setFloat32(offset, m00 * x + m01 * y + tx, true)
-      dv.setFloat32(offset + 4, m10 * x + m11 * y + ty, true)
-      offset += 8
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength)
+  readGeometryBlob(out, (_, coords, offset) => {
+    for (let i = 0; i < coords.length; i += 2) {
+      const x = coords[i]
+      const y = coords[i + 1]
+      view.setFloat32(offset + i * 4, m00 * x + m01 * y + tx, true)
+      view.setFloat32(offset + i * 4 + 4, m10 * x + m11 * y + ty, true)
     }
-  }
+  })
   return out
 }
 
@@ -170,9 +209,10 @@ export function transformGeometryPaths(
   tx = 0,
   ty = 0
 ): GeometryPath[] {
-  return paths.map((g) =>
-    withPathPaintMeta(g, transformGeometryBlob(g.commandsBlob, m00, m01, m10, m11, tx, ty))
-  )
+  return paths.map((g) => ({
+    windingRule: g.windingRule,
+    commandsBlob: transformGeometryBlob(g.commandsBlob, m00, m01, m10, m11, tx, ty)
+  }))
 }
 
 /**
@@ -325,6 +365,8 @@ export function cloneNodeProps(
     textPathBox: src.textPathBox ? { ...src.textPathBox } : null,
     gridPosition: src.gridPosition ? { ...src.gridPosition } : null,
     targetAspectRatio: src.targetAspectRatio ? { ...src.targetAspectRatio } : null,
+    slide: structuredClone(src.slide),
+    animation: structuredClone(src.animation),
     connectorStart: src.connectorStart ? copyConnectorEndpoint(src.connectorStart) : null,
     connectorEnd: src.connectorEnd ? copyConnectorEndpoint(src.connectorEnd) : null,
     connectorControlPoints: structuredClone(src.connectorControlPoints),

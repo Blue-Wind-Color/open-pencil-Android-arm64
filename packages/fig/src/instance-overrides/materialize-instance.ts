@@ -1,15 +1,22 @@
 import { isEqual } from 'es-toolkit/predicate'
 
-import type { Paint } from '@open-pencil/kiwi/fig/codec'
+import type { Effect as KiwiEffect, NodeChange, Paint } from '@open-pencil/kiwi/fig/codec'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { scaleGeometryPaths } from '@open-pencil/scene-graph/copy'
 import {
+  assignmentOverrideField,
   bindingOverrideField,
-  setInstanceOverride
+  setInstanceOverride,
+  variableModeOverrideField
 } from '@open-pencil/scene-graph/instances/overrides'
 import { createDefaultSourceMetadata } from '@open-pencil/scene-graph/node-defaults'
+import { EFFECT_BINDING_PROPERTIES, effectBindingField } from '@open-pencil/scene-graph/variables'
 
 import { nodeChangeToProps } from '../node-change'
+import { modeledEffectIndexes } from '../node-change/paint'
 import { numericVariableBindingScales } from '../node-change/variable/bindings'
+import { EFFECT_VARIABLE_FIELDS } from '../node-change/variable/effects'
+import { variableModeLayer } from '../node-change/variable/maps'
 import {
   recordVariableBindingClaims,
   occurrenceAssignmentScales,
@@ -18,6 +25,7 @@ import {
 import { OVERRIDE_FIELDS, type OverrideField, type RawOverrideField } from './fields'
 import { resolveOccurrencePath } from './interpret'
 import type { InstanceOccurrence } from './occurrence/types'
+import { isClearedStyle } from './style/cleared'
 import { symbolDataOf } from './types'
 
 function occurrenceMetadata(
@@ -46,6 +54,20 @@ function holdsCollections(value: unknown): boolean {
 }
 
 /**
+ * Component layer values already found free of maps and sets. Every copy of a layer is compared
+ * with the same component layer, so its values are walked once rather than once per copy.
+ */
+const shareable = new WeakSet<object>()
+
+/** Whether a value equal to `original` may be replaced by it. */
+function isShareable(original: object): boolean {
+  if (shareable.has(original)) return true
+  if (holdsCollections(original)) return false
+  shareable.add(original)
+  return true
+}
+
+/**
  * A layer inside an instance holds what its component's layer holds unless an override changed
  * it. Each equal value is the component layer's own object rather than a copy, so a design kit's
  * many instances do not each repeat their components' paints, glyphs, and defaults. Values are
@@ -57,7 +79,12 @@ function shareUnchanged(node: SceneNode, source: SceneNode): void {
     const value: unknown = Reflect.get(node, field)
     const original: unknown = Reflect.get(source, field)
     if (value === original || value === null || typeof value !== 'object') continue
-    if (holdsCollections(value) || !isEqual(value, original)) continue
+    if (original === null || typeof original !== 'object') continue
+    // Most of a layer's lists are empty, and two empty lists need no deep comparison.
+    const bothEmpty =
+      Array.isArray(value) && Array.isArray(original) && value.length + original.length === 0
+    // An equal value holds a map or set exactly where the component layer's does.
+    if (!bothEmpty && (!isEqual(value, original) || !isShareable(original))) continue
     Reflect.set(node, field, original)
   }
   // The layer's source metadata is its own, but the layout Figma saved for it is replaced whole,
@@ -79,6 +106,25 @@ export interface MaterializedInstance {
  * Component IDs must refer to existing COMPONENT nodes in the destination graph.
  * Occurrence provenance stays in the returned map, not in fabricated FIG metadata.
  */
+/** Outlines inherited from a component are drawn at its size; scale them to the instance's. */
+function scaleInheritedOutlines(
+  converted: ReturnType<typeof nodeChangeToProps>,
+  occurrence: InstanceOccurrence
+): void {
+  const scale = occurrence.inheritedOutlineScale
+  if (!scale) return
+  if (converted.fillGeometry) {
+    converted.fillGeometry = scaleGeometryPaths(converted.fillGeometry, scale.fill.x, scale.fill.y)
+  }
+  if (converted.strokeGeometry) {
+    converted.strokeGeometry = scaleGeometryPaths(
+      converted.strokeGeometry,
+      scale.stroke.x,
+      scale.stroke.y
+    )
+  }
+}
+
 /** What an occurrence tree needs beyond the graph it is written into. */
 export interface MaterializeInstanceOptions {
   blobs?: Uint8Array[]
@@ -115,6 +161,7 @@ export function materializeInstance(
   const validate = (current: InstanceOccurrence): void => {
     if (prepared.has(current)) throw new Error('Repeated or cyclic instance occurrence')
     const converted = nodeChangeToProps(current.properties, blobs, 'occurrence')
+    scaleInheritedOutlines(converted, current)
     if (converted.nodeType === 'TEXT' && current.derivedSize) {
       converted.derivedLayout = { width: current.derivedSize.x, height: current.derivedSize.y }
     }
@@ -172,8 +219,8 @@ export function materializeInstance(
     const { nodeType, ...props } = converted
     assertMaterializableType(nodeType)
     const metadata = occurrenceMetadata(current, converted)
-    const propsWithIdentity = {
-      ...props,
+    // `props` is this call's own copy, so the occurrence's identity is written onto it.
+    const propsWithIdentity = Object.assign(props, {
       variableAssignmentScales: occurrenceAssignmentScales(current),
       componentScale: occurrenceScale(current),
       variableBindingScales: numericVariableBindingScales(
@@ -186,7 +233,7 @@ export function materializeInstance(
           ? (sourceChildren.get(current) ?? null)
           : components.get(current.mainComponentId),
       source: metadata
-    }
+    })
     const existing = existingNodes.get(current)
     if (existing && existing.parentId !== parent) {
       throw new Error(`Preallocated occurrence has wrong parent ${current.sourceId}`)
@@ -198,6 +245,7 @@ export function materializeInstance(
     nodes.set(current, node)
     if (existing && current !== occurrence && node.type === 'COMPONENT') return node
     applyBindingClaims(current, node, owner)
+    recordOwnerAssignments(owner, node, current)
     const sourceChildId = sourceChildren.get(current)
     if (owner && current.mainComponentId !== null && sourceChildId) {
       setInstanceOverride(
@@ -229,11 +277,34 @@ export function materializeInstance(
   return { root, nodes }
 }
 
+function recordOwnerAssignments(
+  owner: SceneNode | undefined,
+  node: SceneNode,
+  { ownerAssignedProperties = [] }: InstanceOccurrence
+): void {
+  if (!owner) {
+    return
+  }
+  for (const propertyId of ownerAssignedProperties) {
+    if (Object.hasOwn(node.componentPropertyAssignments, propertyId)) {
+      setInstanceOverride(
+        owner.instanceOverrides,
+        owner.id,
+        node.id,
+        assignmentOverrideField(propertyId),
+        node.componentPropertyAssignments[propertyId]
+      )
+    }
+  }
+}
+
 /** Whether a raw claim actually carries the scene value its kind maps to. */
 function claimApplies(field: OverrideField, value: unknown, target: SceneNode): boolean {
   if (field.kind === 'text')
     return typeof value === 'object' && value !== null && 'characters' in value
-  if (field.kind === 'text-style') return Boolean(target.textStyleId)
+  // A text style claim names the style the layer took, or clears the component's; one that
+  // resolved to neither, such as a library style missing here, is not claimed.
+  if (field.kind === 'text-style') return Boolean(target.textStyleId) || isClearedStyle(value)
   return true
 }
 
@@ -265,6 +336,40 @@ function recordPaintBindingClaims(
   if (declared) setInstanceOverride(owner.instanceOverrides, owner.id, target.id, 'boundVariables')
 }
 
+function recordVariableModeClaims(owner: SceneNode, target: SceneNode, claim: NodeChange): void {
+  if (!claim.variableModeBySetMap) {
+    return
+  }
+  for (const collection of variableModeLayer(claim).keys()) {
+    const field = variableModeOverrideField(collection)
+    setInstanceOverride(owner.instanceOverrides, owner.id, target.id, field)
+  }
+}
+
+/** A claimed effect carries its properties' aliases, so its bindings are part of the claim too. */
+function recordEffectBindingClaims(owner: SceneNode, target: SceneNode, effects: unknown): void {
+  if (!Array.isArray(effects)) return
+  let declared = false
+  const indexes = modeledEffectIndexes(effects as KiwiEffect[])
+  for (const [rawIndex, effect] of (effects as KiwiEffect[]).entries()) {
+    const index = indexes[rawIndex]
+    if (index === null) continue
+    for (const property of EFFECT_BINDING_PROPERTIES) {
+      if (!effect[EFFECT_VARIABLE_FIELDS[property]]?.value?.alias) continue
+      const path = effectBindingField(index, property)
+      setInstanceOverride(
+        owner.instanceOverrides,
+        owner.id,
+        target.id,
+        bindingOverrideField(path),
+        target.boundVariables[path] ?? null
+      )
+      declared = true
+    }
+  }
+  if (declared) setInstanceOverride(owner.instanceOverrides, owner.id, target.id, 'boundVariables')
+}
+
 function recordPropertyClaims(nodes: ReadonlyMap<InstanceOccurrence, SceneNode>): void {
   for (const [ownerOccurrence, owner] of nodes) {
     if (owner.type !== 'INSTANCE') continue
@@ -288,8 +393,10 @@ function recordPropertyClaims(nodes: ReadonlyMap<InstanceOccurrence, SceneNode>)
         }
         if (field.kind === 'paint')
           recordPaintBindingClaims(owner, target, field.scene[0], claim.properties[raw])
+        if (raw === 'effects') recordEffectBindingClaims(owner, target, claim.properties[raw])
       }
       recordVariableBindingClaims(owner, target, claim.properties)
+      recordVariableModeClaims(owner, target, claim.properties)
     }
   }
 }

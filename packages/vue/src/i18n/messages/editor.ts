@@ -1,8 +1,8 @@
 import { params } from '@nanostores/i18n'
 
-import { i18n } from '#vue/i18n/create'
-
 export const editorMessageDefaults = {
+  wideGamutUnavailable:
+    'This display or browser cannot show Display-P3 colors, so the canvas previews them in sRGB. The document keeps its color space.',
   toolOptions: params('{tool} options'),
   removeGradientStop: 'Remove gradient stop',
   /** The word before a corner's radius in the label beside a dragged radius handle. */
@@ -22,10 +22,10 @@ export const editorMessageDefaults = {
   /** What an empty connector label shows on the canvas while it is typed into. */
   connectorLabelPlaceholder: 'Add text',
   showUI: params('Show UI ({shortcut})'),
+  openChat: 'Open AI chat',
+  closeChat: 'Close AI chat',
   previewing: 'Previewing',
   startPreview: params('Preview ({shortcut})'),
   resetPreview: 'Reset',
   leavePreview: params('Leave preview ({shortcut})')
 } as const
-
-export const editorMessages = i18n('editor', editorMessageDefaults)

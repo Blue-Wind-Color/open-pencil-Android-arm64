@@ -1,6 +1,8 @@
 mod agents;
 mod android_save;
+mod capabilities;
 mod credentials;
+mod explicit_sync;
 mod files;
 mod fonts;
 mod icons;
@@ -8,8 +10,12 @@ mod launch;
 #[cfg(desktop)]
 mod menu;
 mod network;
+#[cfg(target_os = "linux")]
+mod pinch;
 mod system;
+mod updates;
 
+use capabilities::DesktopCapabilities;
 use credentials::{
     credential_access_paused, credential_read, credential_remove, credential_retry_access,
     credential_status, credential_store_availability, credential_write,
@@ -20,26 +26,43 @@ use launch::args;
 use menu::events::handle_menu_event;
 #[cfg(desktop)]
 use menu::{
-    install_app_menu, native_menu_checked, set_native_menu_checked, set_native_menu_features,
-    NativeMenuInputs, NativeMenuState,
+    install_app_menu, native_menu_checked, set_native_menu_checked, set_native_menu_disabled,
+    set_native_menu_features, NativeMenuInputs, NativeMenuState,
 };
 use network::http::{cancel_http_request, proxy_http_request, ProxyHttpRequests};
 #[cfg(desktop)]
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use system::window::show_main_window;
-use tauri::{Emitter, Manager};
+#[cfg(desktop)]
+use tauri::Emitter;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // `fix-path-env` forks a login shell to rebuild $PATH — there is no /bin/sh on
-    // Android, so it must never run there.
+    // Before anything starts GTK or EGL, which read the variable once: WebKitGTK before 2.54.2
+    // crashes on Wayland with NVIDIA otherwise (`explicit_sync`).
+    #[cfg(target_os = "linux")]
+    explicit_sync::disable_nvidia_explicit_sync();
+
+    let capabilities = DesktopCapabilities::from_env();
+    // `fix-path-env` forks a login shell to rebuild $PATH — there is no /bin/sh on Android,
+    // so it must never run there. On desktop both only help find host programs; a sandbox
+    // that cannot run them has no use for the login shell either.
     #[cfg(desktop)]
-    let _ = fix_path_env::fix();
-    #[cfg(desktop)]
-    agents::path::augment_process_path();
+    if capabilities.host_processes {
+        let _ = fix_path_env::fix();
+        agents::path::augment_process_path();
+    }
 
     let mut builder = tauri::Builder::default();
+
+    // Self-update only exists on desktop; the frontend calls the updater plugin
+    // unconditionally, so the Rust side must be there to answer there.
+    #[cfg(desktop)]
+    if capabilities.self_update {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
 
     #[cfg(feature = "native-test")]
     {
@@ -69,13 +92,6 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_deep_link::init());
     }
 
-    // Self-update only exists on desktop; the frontend calls the updater plugin
-    // unconditionally, so the Rust side must be there to answer.
-    #[cfg(desktop)]
-    {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    }
-
     // The native-menu commands read this state; without it they error on desktop.
     #[cfg(desktop)]
     let builder = builder.manage(NativeMenuState(Mutex::new(NativeMenuInputs::default())));
@@ -103,7 +119,14 @@ pub fn run() {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .on_web_content_process_terminate(system::window::reload_after_page_process_ended);
+    }
+
     builder
+        .manage(capabilities)
         .manage(launch::PendingOpen::default())
         .manage(ProxyHttpRequests::default())
         .manage(network::oauth::ChatGPTOAuthLoopback::default())
@@ -114,10 +137,12 @@ pub fn run() {
             agents::lookup::agent_workspace,
             android_save::write_content_uri,
             android_save::content_uri_display_name,
-            files::fig::build_fig_file,
+            files::fig::compress_fig_canvas,
             network::oauth::chatgpt_oauth_listen,
             network::oauth::chatgpt_oauth_wait,
             network::oauth::chatgpt_oauth_cancel,
+            network::page::render_web_page,
+            network::page::cancel_web_page_render,
             credential_read,
             credential_access_paused,
             credential_retry_access,
@@ -145,12 +170,16 @@ pub fn run() {
             #[cfg(desktop)]
             set_native_menu_features,
             #[cfg(desktop)]
+            set_native_menu_disabled,
+            #[cfg(desktop)]
             native_menu_checked,
             #[cfg(desktop)]
             set_native_menu_checked,
             launch::take_pending_open,
             launch::take_pending_rooms,
             system::env::sharing_disabled_by_env,
+            system::crash::take_last_panic,
+            updates::check_for_update,
             launch::take_pending_cloud_links,
             system::env::webview_version
         ])
@@ -162,7 +191,21 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_os::init())
-        .setup(|app| {
+        .setup(move |app| {
+            // Before the main window exists, so its first script can already spawn.
+            // Shell/host-process capability is desktop-only; Android has no host programs.
+            #[cfg(desktop)]
+            capabilities.grant(app.handle())?;
+
+            // Panics from here on are kept for the next launch to offer as a report.
+            if let Ok(directory) = app.path().app_data_dir() {
+                system::crash::install_panic_hook(
+                    directory,
+                    app.package_info().version.to_string(),
+                );
+            }
+
+
             // The main window is built here rather than from the config alone, so that pages it
             // opens with `window.open` reach the system browser.
             let main = app
@@ -172,11 +215,15 @@ pub fn run() {
                 .first()
                 .cloned()
                 .ok_or("the main window is not configured")?;
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?
+                .initialization_script(capabilities.init_script())
                 .on_new_window(system::opener::open_new_window_externally(
                     app.handle().clone(),
                 ))
                 .build()?;
+            #[cfg(target_os = "linux")]
+            pinch::install(&window)?;
+            fonts::watch::start(app.handle(), &window);
 
             launch::queue_open_paths(app.handle(), args::startup_open_paths());
 

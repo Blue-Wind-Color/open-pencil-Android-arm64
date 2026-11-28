@@ -1,4 +1,7 @@
+import { isUndefined, mapValues, omitBy } from 'es-toolkit'
+
 import { es, jsx, type SyntaxNode } from '@open-pencil/emit'
+import { isRecord } from '@open-pencil/std/records'
 
 /** A paint, effect, or variable helper call inside a prop value, such as `solid("#FF0000")`. */
 export class HelperCall {
@@ -42,10 +45,6 @@ export function helperCall(helper: string, ...args: (JSXValue | undefined)[]): H
   )
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 /**
  * Plain scene data, such as a paint with no helper, as a prop value. Throws on values JSX
  * cannot write back, such as binary data.
@@ -56,11 +55,7 @@ export function plainValue(value: unknown): JSXValue {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (Array.isArray(value)) return value.map(plainValue)
   if (isRecord(value)) {
-    return Object.fromEntries(
-      Object.entries(value).flatMap(([key, item]) =>
-        item === undefined ? [] : [[key, plainValue(item)]]
-      )
-    )
+    return mapValues(omitBy(value, isUndefined), (item) => plainValue(item))
   }
   throw new TypeError(`Cannot write a ${typeof value} value as JSX`)
 }

@@ -1,12 +1,11 @@
-import type { Canvas, Paint } from 'canvaskit-wasm'
-
+import type { Canvas, Paint } from '@open-pencil/canvaskit'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { connectorSublayers } from '@open-pencil/scene-graph/connectors'
 import { getAxisAlignedBoundsInParent } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 
-import type { SkiaRenderer } from '#core/canvas/renderer'
+import type { SkiaRenderer } from '#core/canvas/renderer/skia'
 import type { ConnectorTarget } from '#core/editor/connectors/attach'
 import {
   CONNECTOR_SEGMENT_HANDLE,
@@ -16,6 +15,8 @@ import {
   type RotationPreview
 } from '#core/geometry'
 import { vectorNetworkToPath } from '#core/vector'
+
+import { outlineHoveredNode } from './outline'
 
 /** Radius of a connector's end handles and of a layer's magnet dots, in screen pixels. */
 export const CONNECTOR_HANDLE_RADIUS = 5
@@ -125,7 +126,7 @@ export function drawConnectorTarget(
 ) {
   const node = target ? graph.getNode(target.nodeId) : undefined
   if (!target || !node) return
-  r.drawHoverHighlight(canvas, graph, node.id, preview)
+  outlineHoveredNode(r, canvas, graph, node, preview)
   const page = graph.pageOf(node.id)
   if (!page) return
   const box = getAxisAlignedBoundsInParent([node], page, graph)

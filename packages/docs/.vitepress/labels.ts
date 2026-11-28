@@ -1,8 +1,10 @@
 export interface SidebarLabels {
-  gettingAround: string
-  creatingContent: string
-  organizing: string
-  advanced: string
+  getStarted: string
+  draw: string
+  designSystem: string
+  designWithAI: string
+  checkAndShare: string
+  about: string
   canvasNav: string
   selection: string
   shapes: string
@@ -12,16 +14,18 @@ export interface SidebarLabels {
   icons: string
   photos: string
   layers: string
-  contextMenu: string
   exporting: string
   autoLayout: string
   components: string
   variables: string
   checkingDesigns: string
-  openPencilCloud: string
+  files: string
+  componentLibraries: string
   cloudStorage: string
-  overview: string
   gettingStarted: string
+  responsiveCard: string
+  comingFromFigma: string
+  comingFromPenDev: string
   features: string
   architecture: string
   techStack: string
@@ -43,16 +47,24 @@ export interface ProgrammableLabels {
   mcpServer: string
   aiChat: string
   collaboration: string
+  /** Heads the CLI's command list. */
+  commandReference: string
+  aiAgents: string
+  libraries: string
+  /** Heads the collapsed list of how parts of the editor work inside. */
+  internals: string
+  urlScheme: string
 }
 
 export interface NavLabels {
-  overview: string
-  userGuide: string
-  programmable: string
-  sdk: string
+  docs: string
+  developers: string
+  download: string
+  /** Heads the reference pages in each section's sidebar. */
   reference: string
+  /** Heads the contributor pages in the Developers sidebar. */
   development: string
-  openApp: string
+  cloud: string
 }
 
 export const EN_PROG: ProgrammableLabels = {
@@ -67,7 +79,12 @@ export const EN_PROG: ProgrammableLabels = {
   jsxRenderer: 'JSX Renderer',
   mcpServer: 'MCP Server',
   aiChat: 'AI Chat',
-  collaboration: 'Collaboration'
+  collaboration: 'Collaboration',
+  commandReference: 'Command Reference',
+  aiAgents: 'AI Agents',
+  libraries: 'Libraries',
+  internals: 'Internals',
+  urlScheme: 'URL Scheme'
 }
 export const DE_PROG: ProgrammableLabels = {
   overview: 'Überblick',
@@ -81,7 +98,12 @@ export const DE_PROG: ProgrammableLabels = {
   jsxRenderer: 'JSX-Renderer',
   mcpServer: 'MCP-Server',
   aiChat: 'KI-Chat',
-  collaboration: 'Zusammenarbeit'
+  collaboration: 'Zusammenarbeit',
+  commandReference: 'Befehlsreferenz',
+  aiAgents: 'KI-Agenten',
+  libraries: 'Bibliotheken',
+  internals: 'Interna',
+  urlScheme: 'URL-Schema'
 }
 export const IT_PROG: ProgrammableLabels = {
   overview: 'Panoramica',
@@ -95,7 +117,12 @@ export const IT_PROG: ProgrammableLabels = {
   jsxRenderer: 'Renderer JSX',
   mcpServer: 'Server MCP',
   aiChat: 'Chat IA',
-  collaboration: 'Collaborazione'
+  collaboration: 'Collaborazione',
+  commandReference: 'Riferimento comandi',
+  aiAgents: 'Agenti IA',
+  libraries: 'Librerie',
+  internals: 'Dettagli interni',
+  urlScheme: 'Schema URL'
 }
 export const FR_PROG: ProgrammableLabels = {
   overview: 'Vue d’ensemble',
@@ -109,7 +136,12 @@ export const FR_PROG: ProgrammableLabels = {
   jsxRenderer: 'Moteur JSX',
   mcpServer: 'Serveur MCP',
   aiChat: 'Chat IA',
-  collaboration: 'Collaboration'
+  collaboration: 'Collaboration',
+  commandReference: 'Référence des commandes',
+  aiAgents: 'Agents IA',
+  libraries: 'Bibliothèques',
+  internals: 'Fonctionnement interne',
+  urlScheme: 'Schéma d’URL'
 }
 export const ES_PROG: ProgrammableLabels = {
   overview: 'Resumen',
@@ -123,7 +155,12 @@ export const ES_PROG: ProgrammableLabels = {
   jsxRenderer: 'Renderizador JSX',
   mcpServer: 'Servidor MCP',
   aiChat: 'Chat IA',
-  collaboration: 'Colaboración'
+  collaboration: 'Colaboración',
+  commandReference: 'Referencia de comandos',
+  aiAgents: 'Agentes de IA',
+  libraries: 'Bibliotecas',
+  internals: 'Funcionamiento interno',
+  urlScheme: 'Esquema de URL'
 }
 export const PL_PROG: ProgrammableLabels = {
   overview: 'Przegląd',
@@ -137,7 +174,12 @@ export const PL_PROG: ProgrammableLabels = {
   jsxRenderer: 'Renderer JSX',
   mcpServer: 'Serwer MCP',
   aiChat: 'Czat AI',
-  collaboration: 'Współpraca'
+  collaboration: 'Współpraca',
+  commandReference: 'Opis poleceń',
+  aiAgents: 'Agenci AI',
+  libraries: 'Biblioteki',
+  internals: 'Szczegóły wewnętrzne',
+  urlScheme: 'Schemat URL'
 }
 export const RU_PROG: ProgrammableLabels = {
   overview: 'Обзор',
@@ -151,14 +193,21 @@ export const RU_PROG: ProgrammableLabels = {
   jsxRenderer: 'JSX-рендерер',
   mcpServer: 'MCP-сервер',
   aiChat: 'ИИ-чат',
-  collaboration: 'Совместная работа'
+  collaboration: 'Совместная работа',
+  commandReference: 'Справочник команд',
+  aiAgents: 'ИИ-агенты',
+  libraries: 'Библиотеки',
+  internals: 'Внутреннее устройство',
+  urlScheme: 'Схема URL'
 }
 
 export const EN: SidebarLabels = {
-  gettingAround: 'Getting Around',
-  creatingContent: 'Creating Content',
-  organizing: 'Organizing & Managing',
-  advanced: 'Advanced Features',
+  getStarted: 'Get Started',
+  draw: 'Draw',
+  designSystem: 'Build a Design System',
+  designWithAI: 'Design with AI',
+  checkAndShare: 'Check and Share',
+  about: 'About OpenPencil',
   canvasNav: 'Canvas Navigation',
   selection: 'Selection & Manipulation',
   shapes: 'Drawing Shapes',
@@ -166,18 +215,20 @@ export const EN: SidebarLabels = {
   pen: 'Pen Tool',
   vectorEditing: 'Vector Editing',
   layers: 'Layers & Pages',
-  contextMenu: 'Context Menu',
   exporting: 'Exporting',
   autoLayout: 'Auto Layout',
   components: 'Components',
   variables: 'Variables',
   checkingDesigns: 'Checking Designs',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Opening and Saving',
+  componentLibraries: 'Component Libraries',
   cloudStorage: 'Cloud Storage',
   icons: 'Icons',
   photos: 'Photos',
-  overview: 'Overview',
   gettingStarted: 'Getting Started',
+  responsiveCard: 'Build a Responsive Card',
+  comingFromFigma: 'Coming from Figma',
+  comingFromPenDev: 'Coming from pen.dev',
   features: 'Features',
   architecture: 'Architecture',
   techStack: 'Tech Stack',
@@ -186,10 +237,12 @@ export const EN: SidebarLabels = {
   figmaMatrix: 'Figma Feature Matrix'
 }
 export const DE: SidebarLabels = {
-  gettingAround: 'Erste Schritte',
-  creatingContent: 'Inhalte erstellen',
-  organizing: 'Organisieren',
-  advanced: 'Erweitert',
+  getStarted: 'Loslegen',
+  draw: 'Zeichnen',
+  designSystem: 'Designsystem aufbauen',
+  designWithAI: 'Mit KI gestalten',
+  checkAndShare: 'Prüfen und teilen',
+  about: 'Über OpenPencil',
   canvasNav: 'Canvas-Navigation',
   selection: 'Auswahl & Bearbeitung',
   shapes: 'Formen zeichnen',
@@ -197,18 +250,20 @@ export const DE: SidebarLabels = {
   pen: 'Stiftwerkzeug',
   vectorEditing: 'Vektorbearbeitung',
   layers: 'Ebenen & Seiten',
-  contextMenu: 'Kontextmenü',
   exporting: 'Exportieren',
   autoLayout: 'Auto-Layout',
   components: 'Komponenten',
   variables: 'Variablen',
   checkingDesigns: 'Designs prüfen',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Öffnen und speichern',
+  componentLibraries: 'Komponentenbibliotheken',
   cloudStorage: 'Cloud-Speicher',
   icons: 'Symbole',
   photos: 'Fotos',
-  overview: 'Überblick',
   gettingStarted: 'Erste Schritte',
+  responsiveCard: 'Eine responsive Karte bauen',
+  comingFromFigma: 'Umstieg von Figma',
+  comingFromPenDev: 'Umstieg von pen.dev',
   features: 'Funktionen',
   architecture: 'Architektur',
   techStack: 'Tech-Stack',
@@ -217,10 +272,12 @@ export const DE: SidebarLabels = {
   figmaMatrix: 'Figma-Funktionsmatrix'
 }
 export const IT: SidebarLabels = {
-  gettingAround: 'Orientamento',
-  creatingContent: 'Creazione contenuti',
-  organizing: 'Organizzazione',
-  advanced: 'Avanzate',
+  getStarted: 'Primi passi',
+  draw: 'Disegnare',
+  designSystem: 'Creare un design system',
+  designWithAI: 'Progettare con l’IA',
+  checkAndShare: 'Verificare e condividere',
+  about: 'Informazioni su OpenPencil',
   canvasNav: 'Navigazione canvas',
   selection: 'Selezione e manipolazione',
   shapes: 'Disegno forme',
@@ -228,18 +285,20 @@ export const IT: SidebarLabels = {
   pen: 'Strumento penna',
   vectorEditing: 'Modifica vettoriale',
   layers: 'Livelli e pagine',
-  contextMenu: 'Menu contestuale',
   exporting: 'Esportazione',
   autoLayout: 'Auto-layout',
   components: 'Componenti',
   variables: 'Variabili',
   checkingDesigns: 'Verificare i design',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Aprire e salvare',
+  componentLibraries: 'Librerie di componenti',
   cloudStorage: 'Archiviazione cloud',
   icons: 'Icone',
   photos: 'Foto',
-  overview: 'Panoramica',
   gettingStarted: 'Per iniziare',
+  responsiveCard: 'Creare una scheda adattiva',
+  comingFromFigma: 'Arrivare da Figma',
+  comingFromPenDev: 'Arrivare da pen.dev',
   features: 'Funzionalità',
   architecture: 'Architettura',
   techStack: 'Stack tecnologico',
@@ -248,10 +307,12 @@ export const IT: SidebarLabels = {
   figmaMatrix: 'Matrice funzionalità Figma'
 }
 export const FR: SidebarLabels = {
-  gettingAround: 'Prise en main',
-  creatingContent: 'Création de contenu',
-  organizing: 'Organisation',
-  advanced: 'Avancé',
+  getStarted: 'Bien démarrer',
+  draw: 'Dessiner',
+  designSystem: 'Créer un design system',
+  designWithAI: 'Concevoir avec l’IA',
+  checkAndShare: 'Vérifier et partager',
+  about: 'À propos d’OpenPencil',
   canvasNav: 'Navigation sur le canevas',
   selection: 'Sélection et manipulation',
   shapes: 'Dessiner des formes',
@@ -259,18 +320,20 @@ export const FR: SidebarLabels = {
   pen: 'Outil plume',
   vectorEditing: 'Édition vectorielle',
   layers: 'Calques et pages',
-  contextMenu: 'Menu contextuel',
   exporting: 'Exportation',
   autoLayout: 'Mise en page auto',
   components: 'Composants',
   variables: 'Variables',
   checkingDesigns: 'Vérifier les designs',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Ouvrir et enregistrer',
+  componentLibraries: 'Bibliothèques de composants',
   cloudStorage: 'Stockage cloud',
   icons: 'Icônes',
   photos: 'Photos',
-  overview: 'Vue d’ensemble',
   gettingStarted: 'Premiers pas',
+  responsiveCard: 'Créer une carte adaptative',
+  comingFromFigma: 'Venir de Figma',
+  comingFromPenDev: 'Venir de pen.dev',
   features: 'Fonctionnalités',
   architecture: 'Architecture',
   techStack: 'Stack technique',
@@ -279,10 +342,12 @@ export const FR: SidebarLabels = {
   figmaMatrix: 'Matrice des fonctionnalités Figma'
 }
 export const ES: SidebarLabels = {
-  gettingAround: 'Orientación',
-  creatingContent: 'Crear contenido',
-  organizing: 'Organizar',
-  advanced: 'Avanzado',
+  getStarted: 'Primeros pasos',
+  draw: 'Dibujar',
+  designSystem: 'Crear un sistema de diseño',
+  designWithAI: 'Diseñar con IA',
+  checkAndShare: 'Revisar y compartir',
+  about: 'Acerca de OpenPencil',
   canvasNav: 'Navegación del lienzo',
   selection: 'Selección y manipulación',
   shapes: 'Dibujar formas',
@@ -290,18 +355,20 @@ export const ES: SidebarLabels = {
   pen: 'Herramienta pluma',
   vectorEditing: 'Edición vectorial',
   layers: 'Capas y páginas',
-  contextMenu: 'Menú contextual',
   exporting: 'Exportar',
   autoLayout: 'Auto-layout',
   components: 'Componentes',
   variables: 'Variables',
   checkingDesigns: 'Revisar diseños',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Abrir y guardar',
+  componentLibraries: 'Bibliotecas de componentes',
   cloudStorage: 'Almacenamiento en la nube',
   icons: 'Iconos',
   photos: 'Fotos',
-  overview: 'Resumen',
   gettingStarted: 'Primeros pasos',
+  responsiveCard: 'Crear una tarjeta adaptable',
+  comingFromFigma: 'Si vienes de Figma',
+  comingFromPenDev: 'Si vienes de pen.dev',
   features: 'Características',
   architecture: 'Arquitectura',
   techStack: 'Stack tecnológico',
@@ -310,10 +377,12 @@ export const ES: SidebarLabels = {
   figmaMatrix: 'Matriz de funcionalidades Figma'
 }
 export const PL: SidebarLabels = {
-  gettingAround: 'Nawigacja',
-  creatingContent: 'Tworzenie treści',
-  organizing: 'Organizacja',
-  advanced: 'Zaawansowane',
+  getStarted: 'Pierwsze kroki',
+  draw: 'Rysowanie',
+  designSystem: 'Budowanie systemu projektowego',
+  designWithAI: 'Projektowanie z AI',
+  checkAndShare: 'Sprawdzanie i udostępnianie',
+  about: 'O OpenPencil',
   canvasNav: 'Nawigacja po płótnie',
   selection: 'Zaznaczanie i edycja',
   shapes: 'Rysowanie kształtów',
@@ -321,18 +390,20 @@ export const PL: SidebarLabels = {
   pen: 'Narzędzie pióro',
   vectorEditing: 'Edycja wektorów',
   layers: 'Warstwy i strony',
-  contextMenu: 'Menu kontekstowe',
   exporting: 'Eksportowanie',
   autoLayout: 'Auto-layout',
   components: 'Komponenty',
   variables: 'Zmienne',
   checkingDesigns: 'Sprawdzanie projektów',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Otwieranie i zapisywanie',
+  componentLibraries: 'Biblioteki komponentów',
   cloudStorage: 'Przechowywanie w chmurze',
   icons: 'Ikony',
   photos: 'Zdjęcia',
-  overview: 'Przegląd',
   gettingStarted: 'Rozpoczęcie pracy',
+  responsiveCard: 'Tworzenie responsywnej karty',
+  comingFromFigma: 'Przejście z Figmy',
+  comingFromPenDev: 'Przejście z pen.dev',
   features: 'Funkcje',
   architecture: 'Architektura',
   techStack: 'Stack technologiczny',
@@ -341,10 +412,12 @@ export const PL: SidebarLabels = {
   figmaMatrix: 'Matryca funkcji Figma'
 }
 export const RU: SidebarLabels = {
-  gettingAround: 'Навигация',
-  creatingContent: 'Создание контента',
-  organizing: 'Организация',
-  advanced: 'Продвинутые функции',
+  getStarted: 'Начало работы',
+  draw: 'Рисование',
+  designSystem: 'Дизайн-система',
+  designWithAI: 'Дизайн с ИИ',
+  checkAndShare: 'Проверка и публикация',
+  about: 'Об OpenPencil',
   canvasNav: 'Навигация по холсту',
   selection: 'Выделение и редактирование',
   shapes: 'Рисование фигур',
@@ -352,18 +425,20 @@ export const RU: SidebarLabels = {
   pen: 'Инструмент «Перо»',
   vectorEditing: 'Редактирование векторов',
   layers: 'Слои и страницы',
-  contextMenu: 'Контекстное меню',
   exporting: 'Экспорт',
   autoLayout: 'Авто-раскладка',
   components: 'Компоненты',
   variables: 'Переменные',
   checkingDesigns: 'Проверка дизайна',
-  openPencilCloud: 'OpenPencil Cloud',
+  files: 'Открытие и сохранение',
+  componentLibraries: 'Библиотеки компонентов',
   cloudStorage: 'Облачное хранилище',
   icons: 'Иконки',
   photos: 'Фото',
-  overview: 'Обзор',
   gettingStarted: 'Начало работы',
+  responsiveCard: 'Адаптивная карточка',
+  comingFromFigma: 'Переход с Figma',
+  comingFromPenDev: 'Переход с pen.dev',
   features: 'Возможности',
   architecture: 'Архитектура',
   techStack: 'Технологии',

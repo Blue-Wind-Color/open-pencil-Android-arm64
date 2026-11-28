@@ -24,3 +24,6 @@
 /gen/android/keystore.properties
 /gen/android/*.keystore
 /gen/android/*.jks
+
+# Written by the release (`notices` in tools/release/release-packages).
+/generated/THIRD-PARTY-NOTICES.md

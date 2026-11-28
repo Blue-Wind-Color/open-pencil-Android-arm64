@@ -1,5 +1,5 @@
-import { createNodeEditPaints } from '#core/canvas/node-edit-overlay'
-import type { SkiaRenderer } from '#core/canvas/renderer'
+import { colorNodeEditPaints, createNodeEditPaints } from '#core/canvas/overlays/node-edit'
+import type { SkiaRenderer } from '#core/canvas/renderer/skia'
 import {
   DEFAULT_FONT_SIZE,
   PARENT_OUTLINE_ALPHA,
@@ -42,7 +42,7 @@ export function initializeRendererPaints(r: SkiaRenderer): void {
 
   r.opacityPaint = new ck.Paint()
   r.effectLayerPaint = new ck.Paint()
-  r.textFont = new ck.Font(null, DEFAULT_FONT_SIZE)
+  r.chromeFonts.text = new ck.Font(null, DEFAULT_FONT_SIZE)
 
   const bg = RULER_BG_COLOR
   r.rulerBgPaint = new ck.Paint()
@@ -113,6 +113,7 @@ export function initializeSelectionPaintColors(r: SkiaRenderer): void {
   r.selectionPaint.setColor(r.selColor())
   r.penHandlePaint.setColor(r.selColor(PARENT_OUTLINE_ALPHA))
   r.penVertexStroke.setColor(r.selColor())
+  colorNodeEditPaints(r.ck, r.nodeEditPaints, r.selectionTheme.color)
 }
 
 /** Colours the ruler paints from the ruler theme, or the defaults without one. */
